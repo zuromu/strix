@@ -270,6 +270,20 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
         notify_update(console)
 
 
+_FINISHED_SCAN_EXIT_REASONS = frozenset({"finished_by_tool", "completed"})
+
+
+def incomplete_scan_exit_code(exit_reason: str | None) -> int | None:
+    """Exit code for a headless scan that stopped before finishing.
+
+    The run record and the coverage document already mark these runs partial;
+    a zero exit let CI read a rate-limited or budget-stopped scan as a clean pass.
+    """
+    if exit_reason and exit_reason not in _FINISHED_SCAN_EXIT_REASONS:
+        return 1
+    return None
+
+
 def findings_fail_build(reports: list[dict[str, Any]], fail_on: str | None) -> bool:
     """Whether headless findings should exit 2 under the ``--fail-on`` threshold.
 
@@ -548,8 +562,18 @@ def main() -> None:
 
     if args.non_interactive:
         report_state = get_global_report_state()
-        if report_state and findings_fail_build(report_state.vulnerability_reports, args.fail_on):
-            sys.exit(2)
+        if report_state:
+            scan_exit_reason = getattr(report_state, "scan_ended_exit_reason", None)
+            incomplete_code = incomplete_scan_exit_code(scan_exit_reason)
+            if incomplete_code is not None:
+                print(  # noqa: T201
+                    f"Scan did not finish ({scan_exit_reason}); exiting {incomplete_code}. "
+                    f"Resume with 'strix --resume {args.run_name}'.",
+                    file=sys.stderr,
+                )
+                sys.exit(incomplete_code)
+            if findings_fail_build(report_state.vulnerability_reports, args.fail_on):
+                sys.exit(2)
 
 
 if __name__ == "__main__":

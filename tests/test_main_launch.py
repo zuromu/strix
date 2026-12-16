@@ -185,6 +185,46 @@ def test_no_terminal_fallback_keeps_the_fail_on_gate(monkeypatch: pytest.MonkeyP
     assert args.non_interactive is True
 
 
+def test_headless_run_that_stopped_before_finishing_exits_nonzero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    report_state = SimpleNamespace(
+        cleanup=lambda status: calls.append(f"cleanup:{status}"),
+        vulnerability_reports=[],
+        scan_ended_exit_reason="rate_limited",
+    )
+    args = argparse.Namespace(
+        non_interactive=True, needs_setup=False, resume_picker=False, run_name="run", fail_on=None
+    )
+    monkeypatch.setattr(cli_main.posthog, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cli_main.scarf, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(report_state_module, "get_global_report_state", lambda: report_state)
+
+    with pytest.raises(SystemExit) as exit_info:
+        _launch(monkeypatch, needs_setup=False, args=args)
+
+    assert exit_info.value.code == 1
+
+
+def test_headless_run_that_finished_keeps_exit_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    report_state = SimpleNamespace(
+        cleanup=lambda status: calls.append(f"cleanup:{status}"),
+        vulnerability_reports=[],
+        scan_ended_exit_reason="finished_by_tool",
+    )
+    args = argparse.Namespace(
+        non_interactive=True, needs_setup=False, resume_picker=False, run_name="run", fail_on=None
+    )
+    monkeypatch.setattr(cli_main.posthog, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cli_main.scarf, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(report_state_module, "get_global_report_state", lambda: report_state)
+
+    assert _launch(monkeypatch, needs_setup=False, args=args) == ["bootstrap", "cli"]
+    assert calls == ["cleanup:stopped"]
+
+
 def test_no_terminal_without_a_target_stops_with_the_headless_hint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
