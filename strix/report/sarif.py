@@ -247,6 +247,8 @@ def build_sarif_report(
         if rule_id not in rules_by_id:
             rule_index_by_id[rule_id] = len(rules_by_id)
             rules_by_id[rule_id] = _build_rule(rule_id, report)
+        else:
+            _keep_most_severe(rules_by_id[rule_id], report)
         results.append(
             _build_result(
                 rule_id,
@@ -454,6 +456,39 @@ def _build_rule(rule_id: str, report: dict[str, Any]) -> dict[str, Any]:
         rule["helpUri"] = help_uri
 
     return rule
+
+
+_LEVEL_RANK = {"note": 0, "warning": 1, "error": 2}
+
+
+def _keep_most_severe(rule: dict[str, Any], report: dict[str, Any]) -> None:
+    """Widen a shared rule to the most severe finding that uses it.
+
+    A rule is built from the first finding with its id and reused by the
+    rest. Code-scanning ranks an alert by the rule's ``security-severity``
+    and level, so a later critical finding must not stay hidden behind an
+    earlier low one.
+    """
+    properties = rule.setdefault("properties", {})
+    candidate_score = _security_severity(report)
+    if _severity_value(candidate_score) > _severity_value(
+        str(properties.get("security-severity", ""))
+    ):
+        properties["security-severity"] = candidate_score
+
+    candidate_level = _sarif_level(report.get("severity"))
+    configuration = rule.setdefault("defaultConfiguration", {})
+    if _LEVEL_RANK.get(candidate_level, 0) > _LEVEL_RANK.get(
+        str(configuration.get("level", "")), 0
+    ):
+        configuration["level"] = candidate_level
+
+
+def _severity_value(score: str) -> float:
+    try:
+        return float(score)
+    except ValueError:
+        return -1.0
 
 
 def _build_result(

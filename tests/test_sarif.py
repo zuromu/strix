@@ -417,3 +417,24 @@ def test_calibration_metadata_survives_into_result_properties(tmp_path: Path) ->
     assert strix["confidence_rationale"] == "Reproduced once out of three attempts."
     assert strix["severity_change_conditions"] == "Critical if the WAF rule is removed."
     assert strix["fix_verification"] == "Not retested."
+
+
+def test_shared_rule_takes_the_most_severe_finding(tmp_path: Path) -> None:
+    # A CWE rule is built once and reused by every finding that shares it.
+    # Code-scanning ranks alerts by the rule's security-severity and level, so
+    # they must be the worst of its findings, not the first one filed.
+    low = _finding(id="vuln-0001", title="SQLi in /search", severity="low", cvss=3.1)
+    critical = _finding(id="vuln-0002", title="SQLi in /login", severity="critical", cvss=9.8)
+
+    write_sarif(tmp_path, [low, critical])
+    rule = _read(tmp_path)["runs"][0]["tool"]["driver"]["rules"][0]
+    assert rule["id"] == "CWE-89"
+    assert rule["properties"]["security-severity"] == "9.8"
+    assert rule["defaultConfiguration"]["level"] == "error"
+
+    reversed_dir = tmp_path / "reversed"
+    reversed_dir.mkdir()
+    write_sarif(reversed_dir, [critical, low])
+    reversed_rule = _read(reversed_dir)["runs"][0]["tool"]["driver"]["rules"][0]
+    assert reversed_rule["properties"]["security-severity"] == "9.8"
+    assert reversed_rule["defaultConfiguration"]["level"] == "error"
